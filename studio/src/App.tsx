@@ -9,13 +9,14 @@ import { RunLibrary } from "./RunLibrary";
 import { SuiteView } from "./SuiteView";
 import { LabView } from "./LabView";
 import { ProfileWorkspace } from "./ProfileWorkspace";
+import { CrossServiceView } from "./CrossServiceView";
 
-type View = "runs" | "design" | "report" | "suite" | "lab" | "profiles";
+type View = "runs" | "design" | "report" | "suite" | "lab" | "profiles" | "recovery";
 type APIState = "checking" | "online" | "offline";
 
 const viewFromHash = (): View => {
   const hash = window.location.hash.toLowerCase().replace("%2f", "/");
-  return hash === "#/profiles" ? "profiles" : hash === "#/report" ? "report" : hash === "#/design" ? "design" : hash === "#/suite" ? "suite" : hash === "#/lab" ? "lab" : "runs";
+  return hash === "#/recovery" ? "recovery" : hash === "#/profiles" ? "profiles" : hash === "#/report" ? "report" : hash === "#/design" ? "design" : hash === "#/suite" ? "suite" : hash === "#/lab" ? "lab" : "runs";
 };
 const browserDemo = window.location.pathname.startsWith("/demo/");
 
@@ -73,6 +74,7 @@ export function App() {
           <a href="#/runs" aria-current={view === "runs" ? "page" : undefined}><LayoutList size={15} /> Runs</a>
           <a href="#/lab" aria-current={view === "lab" ? "page" : undefined}><Play size={15} /> Lab</a>
           <a href="#/suite" aria-current={view === "suite" ? "page" : undefined}><FlaskConical size={15} /> Suite</a>
+          <a href="#/recovery" aria-current={view === "recovery" ? "page" : undefined}><RefreshCw size={15} /> Recovery</a>
           <a href="#/profiles" aria-current={view === "profiles" ? "page" : undefined}><FileCheck2 size={15} /> Profiles</a>
           <a href="#/design" aria-current={view === "design" ? "page" : undefined}>
             <PencilRuler size={15} /> Design
@@ -95,6 +97,9 @@ export function App() {
         </button>
       </header>
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      <div className="view" hidden={view !== "recovery"}>
+        <CrossServiceView onReachability={onReachability} />
+      </div>
       {view === "runs" && <RunLibrary onOpen={(source, sampleId, attestation, backupPlan, backupPreflight) => {
         setSelection({ source, sampleId, attestation, backupPlan, backupPreflight });
         window.location.hash = "/report";

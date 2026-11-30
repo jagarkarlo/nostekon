@@ -1,5 +1,56 @@
 /* Studio styles. Colour roles: accent = interactive, ok/bad/warn = recovery results only. */
 
+.cross-workspace .library-heading { flex-direction: row; align-items: center; }
+.cross-workspace h1 { font-size: 24px; }
+.cross-topology { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(0, 1fr); align-items: center; gap: 16px; margin: 28px 0 0; padding: 24px 0; border-block: 1px solid var(--line); }
+.cross-topology > div { display: grid; justify-items: center; text-align: center; gap: 8px; min-width: 0; }
+.cross-topology > div > svg { color: var(--accent); }
+.cross-topology span { color: var(--ink-3); font-size: 12px; }
+.cross-arrow { color: var(--ink-3); }
+.cross-status { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; min-height: 66px; padding: 16px 0; color: var(--ink-2); }
+.cross-status span:last-child { margin-left: auto; font-size: 12px; }
+.cross-matrix { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
+.cross-matrix th, .cross-matrix td { padding: 14px 12px; border-bottom: 1px solid var(--line); }
+.cross-matrix thead th { font-size: 12px; color: var(--ink-3); }
+.cross-matrix tr[data-selected=true] { background: var(--accent-soft); }
+.cross-case { max-width: 100%; padding: 4px 0; border: 0; background: none; color: var(--accent-ink); font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.cross-case[aria-pressed=true] { text-decoration: underline; text-underline-offset: 4px; }
+.cross-verdict { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-size: 13px; }
+.cross-verdict svg { flex: none; }
+.cross-detail { margin-top: 32px; }
+.cross-detail > header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.cross-detail h2 { font-size: 20px; margin: 0; overflow-wrap: anywhere; }
+.cross-detail > header > span:last-child { color: var(--ink-3); font-size: 13px; margin-left: auto; }
+.cross-findings { padding: 0; list-style: none; margin: 20px 0; }
+.cross-findings li { display: flex; align-items: start; gap: 12px; padding: 14px 0; border-block: 1px solid var(--line); }
+.cross-findings svg { flex: none; color: var(--bad); margin-top: 2px; }
+.cross-findings div { min-width: 0; overflow-wrap: anywhere; }
+.cross-findings code { display: inline-block; margin-left: 12px; color: var(--bad); }
+.cross-findings p { margin: 8px 0 0; color: var(--ink-2); }
+.cross-objects details { padding: 16px 0; border-bottom: 1px solid var(--line); }
+.cross-objects summary { cursor: pointer; overflow-wrap: anywhere; }
+.cross-objects summary > span:first-child { margin-right: 16px; }
+.cross-objects dl { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px; margin: 20px 0 0; }
+.cross-objects dt { color: var(--ink-3); font-size: 12px; }
+.cross-objects dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .cross-workspace .library-heading { align-items: start; flex-direction: column; }
+  .cross-topology { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .cross-topology > div { grid-template-columns: 24px minmax(0, 1fr); justify-items: start; text-align: left; width: 100%; }
+  .cross-topology span { grid-column: 2; }
+  .cross-arrow { transform: rotate(90deg); margin-left: 2px; }
+  .cross-status span:last-child { width: 100%; margin: 0; }
+  .cross-matrix thead { display: none; }
+  .cross-matrix, .cross-matrix tbody { display: block; }
+  .cross-matrix tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px; border-bottom: 1px solid var(--line); }
+  .cross-matrix th { grid-column: 1 / -1; }
+  .cross-matrix th, .cross-matrix td { border: 0; padding: 8px; }
+  .cross-matrix td::before { content: attr(data-label); display: block; margin-bottom: 6px; color: var(--ink-3); font-size: 12px; }
+  .cross-detail > header > span:last-child { width: 100%; margin: 0; }
+  .cross-objects dl { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cross-objects dd { margin-bottom: 12px; }
+}
+
 .profile-workspace { max-width: 1440px; width: 100%; margin: 0 auto; padding: 32px 40px; }
 .profile-workspace .library-heading { flex-direction: row; align-items: center; }
 .profile-workspace .library-heading h1 { font-size: 24px; margin-top: 0; }

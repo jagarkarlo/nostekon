@@ -56,6 +56,7 @@ func NewHandlerWithLab(configuredKeys map[string]ed25519.PublicKey, studio fs.FS
 		runReportHandler(writer, request, trustedKeys)
 	})
 	registerBackupRoutes(mux)
+	mux.HandleFunc("POST /api/v1/cross-service/review", crossServiceReviewHandler)
 	registerLabRoutes(mux, lab)
 	if studio != nil {
 		files := http.FileServer(http.FS(studio))
