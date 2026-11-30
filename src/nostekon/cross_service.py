@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCENARIOS = ("consistent", "missing", "stale", "orphan")
+SCENARIOS = ("consistent", "missing", "stale", "orphan", "outdated")
 CURRENT = {
     "manual.txt": b"Nostekon manual revision 2.\n",
     "invoice.txt": b"Synthetic invoice INV-002: 42 EUR.\n",
@@ -31,18 +31,22 @@ def metadata(key: str, content: bytes) -> dict[str, Any]:
     return {"key": key, "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
 
 
-def documents() -> list[dict[str, Any]]:
+def documents(contents: dict[str, bytes] | None = None) -> list[dict[str, Any]]:
     return [
         {"id": index, **metadata(key, content)}
-        for index, (key, content) in enumerate(CURRENT.items(), 1)
+        for index, (key, content) in enumerate((contents or CURRENT).items(), 1)
     ]
+
+
+def early_contents() -> dict[str, bytes]:
+    return {**CURRENT, "manual.txt": EARLY}
 
 
 def case_objects(scenario: str, current: dict[str, bytes], early: bytes) -> dict[str, bytes]:
     result = dict(current)
     if scenario == "missing":
         del result["invoice.txt"]
-    elif scenario == "stale":
+    elif scenario in ("stale", "outdated"):
         result["manual.txt"] = early
     elif scenario == "orphan":
         result["unreferenced.txt"] = b"Synthetic unreferenced attachment.\n"
@@ -51,7 +55,36 @@ def case_objects(scenario: str, current: dict[str, bytes], early: bytes) -> dict
     return result
 
 
-def evidence(scenario: str, rows: list[dict[str, Any]], objects: dict[str, bytes]):
+def case_rows(scenario: str) -> list[dict[str, Any]]:
+    return documents(early_contents() if scenario == "outdated" else CURRENT)
+
+
+def acknowledgement(key: str, content: bytes, at: datetime) -> dict[str, Any]:
+    return {**metadata(key, content), "acknowledgedAt": timestamp(at)}
+
+
+def timestamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def fixture_freshness() -> dict[str, Any]:
+    start = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    return {
+        "recoveryTarget": "2026-11-30T10:10:00.000000Z",
+        "acknowledged": [
+            acknowledgement("manual.txt", EARLY, start),
+            acknowledgement("invoice.txt", CURRENT["invoice.txt"], start.replace(second=5)),
+            acknowledgement("manual.txt", CURRENT["manual.txt"], start.replace(minute=5)),
+        ],
+    }
+
+
+def evidence(
+    scenario: str,
+    rows: list[dict[str, Any]],
+    objects: dict[str, bytes],
+    freshness: dict[str, Any],
+) -> dict[str, Any]:
     return {
         "version": 1,
         "scenario": scenario,
@@ -62,11 +95,16 @@ def evidence(scenario: str, rows: list[dict[str, Any]], objects: dict[str, bytes
         "objectsRestored": True,
         "documents": rows,
         "objects": [metadata(key, content) for key, content in sorted(objects.items())],
+        "freshness": freshness,
     }
 
 
 def fixture_cases() -> list[dict[str, Any]]:
-    return [evidence(name, documents(), case_objects(name, CURRENT, EARLY)) for name in SCENARIOS]
+    freshness = fixture_freshness()
+    return [
+        evidence(name, case_rows(name), case_objects(name, CURRENT, EARLY), freshness)
+        for name in SCENARIOS
+    ]
 
 
 class DockerLab:
@@ -241,27 +279,44 @@ class DockerLab:
             objects[key] = self.mc("cat", f"{alias}/documents/{key}")
         return objects
 
+    def dump(self) -> bytes:
+        backup = self.execute("source-db", "pg_dump", "-U", "postgres", "-d", "documents", "-Fc")
+        if not backup.startswith(b"PGDMP") or len(backup) > 16 << 20:
+            raise RuntimeError("unexpected synthetic PostgreSQL dump")
+        return backup
+
+    def write_document(self, row: dict[str, Any], content: bytes, insert: bool) -> None:
+        self.mc("pipe", "source/documents/" + row["key"], data=content)
+        values = f"'{row['key']}', '{row['sha256']}', {row['bytes']}"
+        self.sql(
+            "source-db",
+            f"INSERT INTO documents VALUES ({row['id']}, {values})"
+            if insert
+            else f"UPDATE documents SET (key, sha256, bytes) = ({values}) WHERE id = {row['id']}",
+        )
+
     def run(self, output: Path) -> list[dict[str, Any]]:
-        self.mc("pipe", "source/documents/manual.txt", data=EARLY)
-        early = self.mc("cat", "source/documents/manual.txt")
-        for key, content in CURRENT.items():
-            self.mc("pipe", "source/documents/" + key, data=content)
         self.sql(
             "source-db",
             "CREATE TABLE documents (id integer PRIMARY KEY, "
             "key text UNIQUE NOT NULL, sha256 text NOT NULL, bytes bigint NOT NULL)",
         )
-        for row in documents():
-            self.sql(
-                "source-db",
-                "INSERT INTO documents VALUES "
-                f"({row['id']}, '{row['key']}', '{row['sha256']}', {row['bytes']})",
-            )
-        backup = self.execute("source-db", "pg_dump", "-U", "postgres", "-d", "documents", "-Fc")
-        if not backup.startswith(b"PGDMP") or len(backup) > 16 << 20:
-            raise RuntimeError("unexpected synthetic PostgreSQL dump")
+        # Acknowledgements live on the host, outside both stores under test.
+        acknowledged = []
+        early_rows = documents(early_contents())
+        for row, (key, content) in zip(early_rows, early_contents().items(), strict=True):
+            self.write_document(row, content, insert=True)
+            acknowledged.append(acknowledgement(key, content, datetime.now(UTC)))
+        early_backup = self.dump()
+        early = self.mc("cat", "source/documents/manual.txt")
+        self.write_document(documents()[0], CURRENT["manual.txt"], insert=False)
+        acknowledged.append(acknowledgement("manual.txt", CURRENT["manual.txt"], datetime.now(UTC)))
+        backup = self.dump()
+        freshness = {"recoveryTarget": timestamp(datetime.now(UTC)), "acknowledged": acknowledged}
         (output / "database.dump").write_bytes(backup)
+        (output / "database-t0.dump").write_bytes(early_backup)
         (output / "manual-t0.txt").write_bytes(early)
+        write_json(output / "acknowledgements.json", freshness)
         current = self.capture_objects("source")
         if current != CURRENT or early != EARLY:
             raise RuntimeError("source capture differs from the synthetic ground truth")
@@ -281,7 +336,7 @@ class DockerLab:
                 "--clean",
                 "--if-exists",
                 "--exit-on-error",
-                data=backup,
+                data=early_backup if name == "outdated" else backup,
             )
             self.mc("rm", "--recursive", "--force", "restored/documents/")
             expected_objects = case_objects(name, current, early)
@@ -295,11 +350,11 @@ class DockerLab:
                 )
             )
             restored = self.capture_objects("restored")
-            if restored != expected_objects or rows != documents():
+            if restored != expected_objects or rows != case_rows(name):
                 raise RuntimeError(
                     "fault injection or database restoration did not match ground truth"
                 )
-            captured = evidence(name, rows, restored)
+            captured = evidence(name, rows, restored, freshness)
             write_json(output / f"{name}.json", captured)
             write_json(
                 output / f"{name}-capture.json",

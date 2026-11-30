@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Database, Download, FileCheck2, FlaskConical, HardDrive, LoaderCircle, RefreshCw, Upload, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleDashed, Clock, Database, Download, FileCheck2, FlaskConical, HardDrive, LoaderCircle, RefreshCw, Upload, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { strToU8, zipSync } from "fflate";
 import { request } from "./api";
@@ -7,6 +7,11 @@ import type { ReviewedCase, Source } from "./crossService";
 
 function Verdict({ passed }: { passed: boolean }) {
   return <span className={`cross-verdict ${passed ? "ok" : "bad"}`}>{passed ? <CheckCircle2 size={15} /> : <XCircle size={15} />}{passed ? "Pass" : "Fail"}</span>;
+}
+
+function FreshnessVerdict({ review }: { review: ReviewedCase["review"] }) {
+  if (!review.freshnessChecked) return <span className="cross-verdict unchecked"><CircleDashed size={15} />Not checked</span>;
+  return <Verdict passed={review.fresh} />;
 }
 
 function download(bytes: Uint8Array, name: string, type: string) {
@@ -57,6 +62,14 @@ export function CrossServiceView({ onReachability }: { onReachability: (online: 
 
   const active = cases[selected];
   const keys = active ? [...new Set([...active.evidence.documents.map(item => item.key), ...active.evidence.objects.map(item => item.key)])] : [];
+  const latestAcknowledged = (key: string) => {
+    const contract = active?.evidence.freshness;
+    if (!contract) return undefined;
+    const target = Date.parse(contract.recoveryTarget);
+    return contract.acknowledged.filter(item => item.key === key && Date.parse(item.acknowledgedAt) <= target)
+      .sort((left, right) => Date.parse(right.acknowledgedAt) - Date.parse(left.acknowledgedAt))[0];
+  };
+  const findings = active ? [...active.review.findings, ...active.review.freshnessFindings] : [];
   return <main className="run-library cross-workspace">
     <header className="library-heading">
       <div><p className="workspace-label"><FlaskConical size={14} /> Cross-service experiment</p><h1>Recovery consistency</h1></div>
@@ -81,6 +94,8 @@ export function CrossServiceView({ onReachability }: { onReachability: (online: 
       <div><FileCheck2 size={24} /><strong>Document contract</strong><span>Reference + SHA-256 + size</span></div>
       <ArrowRight className="cross-arrow" size={20} aria-hidden="true" />
       <div><HardDrive size={24} /><strong>Object store</strong><span>Restored object observations</span></div>
+      <ArrowRight className="cross-arrow" size={20} aria-hidden="true" />
+      <div><Clock size={24} /><strong>Acknowledgements</strong><span>External revision record</span></div>
     </div>
     <div className="cross-status" role="status">
       {busy ? <><LoaderCircle size={16} className="spin" /> Evaluating original evidence</> : cases.length ? <><span>{cases.length} cases reviewed</span><strong>{cases.filter(item => !item.review.passed).length} failed</strong><span>{origin === "fixture" ? "Synthetic fixtures; no Docker execution" : "Imported observations; capture not authenticated"}</span></> : <span>No evidence evaluated</span>}
@@ -88,25 +103,31 @@ export function CrossServiceView({ onReachability }: { onReachability: (online: 
     {error && <p className="profile-problem" role="alert"><XCircle size={16} />{error}</p>}
     {!!cases.length && <>
       <table className="cross-matrix" aria-label="Recovery check matrix">
-        <thead><tr><th>Case</th><th>Restore</th><th>Health</th><th>Row count</th><th>Cross-service</th></tr></thead>
+        <thead><tr><th>Case</th><th>Restore</th><th>Health</th><th>Row count</th><th>Cross-service</th><th>Freshness</th></tr></thead>
         <tbody>{cases.map((item, index) => <tr key={item.name} data-selected={selected === index}>
           <th scope="row"><button type="button" className="cross-case" aria-pressed={selected === index} onClick={() => setSelected(index)}>{item.evidence.scenario}</button></th>
           <td data-label="Restore"><Verdict passed={item.review.restorePassed} /></td>
           <td data-label="Health"><Verdict passed={item.review.healthPassed} /></td>
           <td data-label="Row count"><Verdict passed={item.review.rowCountPassed} /></td>
           <td data-label="Cross-service"><Verdict passed={item.review.consistent} /></td>
+          <td data-label="Freshness"><FreshnessVerdict review={item.review} /></td>
         </tr>)}</tbody>
       </table>
       {active && <section className="cross-detail" aria-label="Selected recovery case">
         <header><h2>{active.evidence.scenario}</h2><Verdict passed={active.review.passed} /><span>{active.evidence.documents.length} records / {active.evidence.objects.length} objects</span></header>
-        {active.review.findings.length ? <ul className="cross-findings">{active.review.findings.map((finding, index) => <li key={index}><XCircle size={16} /><div><strong>{finding.key}</strong><code>{finding.code}</code><p>{finding.detail}</p></div></li>)}</ul> : <p className="ok">No cross-service inconsistencies in the supplied observations.</p>}
+        {active.evidence.freshness ? <p className="cross-target"><Clock size={15} /><span>Recovery target <code>{active.evidence.freshness.recoveryTarget}</code></span><span>{active.evidence.freshness.acknowledged.length} acknowledged revisions</span></p>
+          : <p className="cross-target"><CircleDashed size={15} />No acknowledgement record supplied; an outdated but mutually consistent restore cannot be detected.</p>}
+        {findings.length ? <ul className="cross-findings">{findings.map((finding, index) => <li key={index}><XCircle size={16} /><div><strong>{finding.key}</strong><code>{finding.code}</code><p>{finding.detail}</p></div></li>)}</ul> : <p className="ok">No cross-service or freshness findings in the supplied observations.</p>}
         <div className="cross-objects">{keys.map(key => {
           const record = active.evidence.documents.find(item => item.key === key);
           const object = active.evidence.objects.find(item => item.key === key);
-          const matches = !!record && !!object && record.sha256 === object.sha256 && record.bytes === object.bytes;
+          const acknowledged = latestAcknowledged(key);
+          const matches = !!record && !!object && record.sha256 === object.sha256 && record.bytes === object.bytes
+            && (!acknowledged || (acknowledged.sha256 === record.sha256 && acknowledged.bytes === record.bytes));
           return <details key={key}><summary><span>{key}</span><Verdict passed={matches} /></summary><dl>
             <dt>Database digest</dt><dd><code>{record?.sha256 ?? "No document record"}</code></dd>
             <dt>Object digest</dt><dd><code>{object?.sha256 ?? "Object missing"}</code></dd>
+            {active.evidence.freshness && <><dt>Latest acknowledged digest</dt><dd><code>{acknowledged?.sha256 ?? "Not acknowledged by target"}</code></dd></>}
             <dt>Expected / observed bytes</dt><dd>{record?.bytes ?? "absent"} / {object?.bytes ?? "absent"}</dd>
           </dl></details>;
         })}</div>

@@ -9,8 +9,14 @@ from nostekon.cross_service import DockerLab, fixture_cases, main
 
 def test_fixture_ground_truth():
     cases = fixture_cases()
-    assert [case["scenario"] for case in cases] == ["consistent", "missing", "stale", "orphan"]
-    clean, missing, stale, orphan = cases
+    assert [case["scenario"] for case in cases] == [
+        "consistent",
+        "missing",
+        "stale",
+        "orphan",
+        "outdated",
+    ]
+    clean, missing, stale, orphan, _ = cases
     assert (
         clean["documents"][0]["sha256"]
         == hashlib.sha256(b"Nostekon manual revision 2.\n").hexdigest()
@@ -21,12 +27,27 @@ def test_fixture_ground_truth():
     assert len(orphan["objects"]) == 3
 
 
+def test_outdated_case_is_mutually_consistent_but_behind_acknowledgements():
+    outdated = fixture_cases()[-1]
+    early = hashlib.sha256(b"Nostekon manual revision 1.\n").hexdigest()
+    manual = next(item for item in outdated["documents"] if item["key"] == "manual.txt")
+    stored = next(item for item in outdated["objects"] if item["key"] == "manual.txt")
+    assert manual["sha256"] == stored["sha256"] == early
+    revisions = [
+        item["sha256"]
+        for item in outdated["freshness"]["acknowledged"]
+        if item["key"] == "manual.txt"
+    ]
+    assert revisions[0] == early and revisions[-1] != early
+    assert all(case["freshness"] == outdated["freshness"] for case in fixture_cases())
+
+
 def test_fixture_export_is_explicit_and_does_not_overwrite(tmp_path):
     output = tmp_path / "experiment"
     assert main(["--fixtures", "--output", str(output)]) == 0
     manifest = json.loads((output / "experiment.json").read_text())
     assert manifest["capture"] == "fixture"
-    assert len(manifest["cases"]) == 4
+    assert len(manifest["cases"]) == 5
     assert output.stat().st_mode & 0o777 == 0o700
     assert main(["--fixtures", "--output", str(output)]) == 2
 
@@ -104,8 +125,15 @@ def test_real_postgres_object_store_recovery(tmp_path):
     manifest = json.loads((output / "experiment.json").read_text())
     assert manifest["capture"] == "docker" and manifest["status"] == "captured"
     assert manifest["cleanupFailures"] == []
-    assert manifest["cases"] == fixture_cases()
+    acknowledgements = json.loads((output / "acknowledgements.json").read_text())
+    expected = fixture_cases()
+    for captured, case in zip(manifest["cases"], expected, strict=True):
+        assert captured["freshness"] == acknowledgements
+        assert {**captured, "freshness": None} == {**case, "freshness": None}
+    revisions = [item["sha256"] for item in acknowledgements["acknowledged"]]
+    assert revisions == [item["sha256"] for item in expected[0]["freshness"]["acknowledged"]]
     assert (output / "database.dump").read_bytes().startswith(b"PGDMP")
-    for name in ("consistent", "missing", "stale", "orphan"):
+    assert (output / "database-t0.dump").read_bytes().startswith(b"PGDMP")
+    for name in ("consistent", "missing", "stale", "orphan", "outdated"):
         capture = json.loads((output / f"{name}-capture.json").read_text())
         assert capture["faultConfirmed"] is True

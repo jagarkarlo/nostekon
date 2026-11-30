@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -26,6 +27,19 @@ type Object struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+// Acknowledgement is a document revision the application confirmed, recorded outside both stores.
+type Acknowledgement struct {
+	Key            string `json:"key"`
+	SHA256         string `json:"sha256"`
+	Bytes          int64  `json:"bytes"`
+	AcknowledgedAt string `json:"acknowledgedAt"`
+}
+
+type Freshness struct {
+	RecoveryTarget string            `json:"recoveryTarget"`
+	Acknowledged   []Acknowledgement `json:"acknowledged"`
+}
+
 type Evidence struct {
 	Version            int        `json:"version"`
 	Scenario           string     `json:"scenario"`
@@ -36,6 +50,7 @@ type Evidence struct {
 	ObjectsRestored    bool       `json:"objectsRestored"`
 	Documents          []Document `json:"documents"`
 	Objects            []Object   `json:"objects"`
+	Freshness          *Freshness `json:"freshness,omitempty"`
 }
 
 type Finding struct {
@@ -45,12 +60,15 @@ type Finding struct {
 }
 
 type Review struct {
-	RestorePassed  bool      `json:"restorePassed"`
-	HealthPassed   bool      `json:"healthPassed"`
-	RowCountPassed bool      `json:"rowCountPassed"`
-	Consistent     bool      `json:"consistent"`
-	Passed         bool      `json:"passed"`
-	Findings       []Finding `json:"findings"`
+	RestorePassed     bool      `json:"restorePassed"`
+	HealthPassed      bool      `json:"healthPassed"`
+	RowCountPassed    bool      `json:"rowCountPassed"`
+	Consistent        bool      `json:"consistent"`
+	FreshnessChecked  bool      `json:"freshnessChecked"`
+	Fresh             bool      `json:"fresh"`
+	Passed            bool      `json:"passed"`
+	Findings          []Finding `json:"findings"`
+	FreshnessFindings []Finding `json:"freshnessFindings"`
 }
 
 func Parse(source []byte) (Evidence, error) {
@@ -74,23 +92,26 @@ func Parse(source []byte) (Evidence, error) {
 		}
 	}
 	for _, key := range []string{"documents", "objects"} {
-		var items []map[string]json.RawMessage
-		if err := json.Unmarshal(fields[key], &items); err != nil {
+		required := []string{"key", "sha256", "bytes"}
+		if key == "documents" {
+			required = append(required, "id")
+		}
+		if err := requireItemFields(fields[key], key, required); err != nil {
 			return evidence, err
 		}
-		if len(items) > MaxItems {
-			return evidence, fmt.Errorf("too many %s", key)
+	}
+	if value, exists := fields["freshness"]; exists {
+		var contract map[string]json.RawMessage
+		if isNull(value) || json.Unmarshal(value, &contract) != nil || contract == nil {
+			return evidence, fmt.Errorf("freshness must be an object when present")
 		}
-		for _, item := range items {
-			required := []string{"key", "sha256", "bytes"}
-			if key == "documents" {
-				required = append(required, "id")
+		for _, key := range []string{"recoveryTarget", "acknowledged"} {
+			if value, exists := contract[key]; !exists || isNull(value) {
+				return evidence, fmt.Errorf("missing or null freshness %s", key)
 			}
-			for _, field := range required {
-				if value, exists := item[field]; !exists || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-					return evidence, fmt.Errorf("missing or null %s metadata", field)
-				}
-			}
+		}
+		if err := requireItemFields(contract["acknowledged"], "acknowledged", []string{"key", "sha256", "bytes", "acknowledgedAt"}); err != nil {
+			return evidence, err
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(source))
@@ -105,6 +126,28 @@ func Parse(source []byte) (Evidence, error) {
 		return evidence, err
 	}
 	return evidence, nil
+}
+
+func isNull(value json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(value), []byte("null"))
+}
+
+func requireItemFields(source json.RawMessage, name string, required []string) error {
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(source, &items); err != nil {
+		return err
+	}
+	if len(items) > MaxItems {
+		return fmt.Errorf("too many %s", name)
+	}
+	for _, item := range items {
+		for _, field := range required {
+			if value, exists := item[field]; !exists || isNull(value) {
+				return fmt.Errorf("missing or null %s metadata", field)
+			}
+		}
+	}
+	return nil
 }
 
 func uniqueKeys(decoder *json.Decoder, depth int) error {
@@ -146,7 +189,7 @@ func validObject(key, digest string, size int64) bool {
 }
 
 func Evaluate(evidence Evidence) (Review, error) {
-	review := Review{Findings: []Finding{}}
+	review := Review{Findings: []Finding{}, FreshnessFindings: []Finding{}}
 	if evidence.Version != 1 || evidence.Scenario == "" || len(evidence.Scenario) > 100 || evidence.ExpectedDocuments < 1 || evidence.ExpectedDocuments > MaxItems || evidence.Documents == nil || evidence.Objects == nil || len(evidence.Documents) > MaxItems || len(evidence.Objects) > MaxItems {
 		return review, fmt.Errorf("expected version 1, scenario, 1..1000 expected documents and bounded document/object arrays")
 	}
@@ -179,10 +222,94 @@ func Evaluate(evidence Evidence) (Review, error) {
 			review.Findings = append(review.Findings, Finding{"orphan-object", object.Key, "Object has no database document in this application's one-to-one contract."})
 		}
 	}
+	if evidence.Freshness != nil {
+		if err := evaluateFreshness(evidence, &review); err != nil {
+			return Review{Findings: []Finding{}, FreshnessFindings: []Finding{}}, err
+		}
+	}
 	review.RestorePassed = evidence.DatabaseRestored && evidence.ObjectsRestored
 	review.HealthPassed = evidence.DatabaseHealthy && evidence.ObjectStoreHealthy
 	review.RowCountPassed = len(evidence.Documents) == evidence.ExpectedDocuments
 	review.Consistent = len(review.Findings) == 0
-	review.Passed = review.RestorePassed && review.HealthPassed && review.RowCountPassed && review.Consistent
+	review.Passed = review.RestorePassed && review.HealthPassed && review.RowCountPassed && review.Consistent && (!review.FreshnessChecked || review.Fresh)
 	return review, nil
+}
+
+func parseTimestamp(value string) (time.Time, error) {
+	moment, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil || len(value) > 40 {
+		return time.Time{}, fmt.Errorf("freshness timestamps must be RFC 3339")
+	}
+	return moment, nil
+}
+
+type revision struct {
+	at     time.Time
+	sha256 string
+	bytes  int64
+}
+
+// evaluateFreshness compares each restored record with the latest revision acknowledged by the recovery target.
+func evaluateFreshness(evidence Evidence, review *Review) error {
+	contract := evidence.Freshness
+	target, err := parseTimestamp(contract.RecoveryTarget)
+	if err != nil {
+		return err
+	}
+	if len(contract.Acknowledged) < 1 || len(contract.Acknowledged) > MaxItems {
+		return fmt.Errorf("freshness requires 1..1000 acknowledged revisions")
+	}
+	history := map[string][]revision{}
+	var order []string
+	for _, acknowledgement := range contract.Acknowledged {
+		if !validObject(acknowledgement.Key, acknowledgement.SHA256, acknowledgement.Bytes) {
+			return fmt.Errorf("invalid acknowledged revision metadata")
+		}
+		at, err := parseTimestamp(acknowledgement.AcknowledgedAt)
+		if err != nil {
+			return err
+		}
+		if _, seen := history[acknowledgement.Key]; !seen {
+			order = append(order, acknowledgement.Key)
+		}
+		for _, existing := range history[acknowledgement.Key] {
+			if existing.at.Equal(at) {
+				return fmt.Errorf("ambiguous revision order for %q", acknowledgement.Key)
+			}
+		}
+		history[acknowledgement.Key] = append(history[acknowledgement.Key], revision{at, acknowledgement.SHA256, acknowledgement.Bytes})
+	}
+	latest := map[string]revision{}
+	for key, revisions := range history {
+		for _, candidate := range revisions {
+			if current, exists := latest[key]; !candidate.at.After(target) && (!exists || candidate.at.After(current.at)) {
+				latest[key] = candidate
+			}
+		}
+	}
+	recorded := map[string]bool{}
+	for _, document := range evidence.Documents {
+		recorded[document.Key] = true
+		expected, exists := latest[document.Key]
+		if exists && expected.sha256 == document.SHA256 && expected.bytes == document.Bytes {
+			continue
+		}
+		superseded := false
+		for _, candidate := range history[document.Key] {
+			superseded = superseded || (exists && candidate.at.Before(expected.at) && candidate.sha256 == document.SHA256 && candidate.bytes == document.Bytes)
+		}
+		if superseded {
+			review.FreshnessFindings = append(review.FreshnessFindings, Finding{"outdated-record", document.Key, "Restored record matches a revision superseded before the recovery target."})
+		} else {
+			review.FreshnessFindings = append(review.FreshnessFindings, Finding{"unexpected-revision", document.Key, "Restored record matches no revision acknowledged at or before the recovery target."})
+		}
+	}
+	for _, key := range order {
+		if _, due := latest[key]; due && !recorded[key] {
+			review.FreshnessFindings = append(review.FreshnessFindings, Finding{"lost-record", key, "A revision acknowledged by the recovery target has no restored record."})
+		}
+	}
+	review.FreshnessChecked = true
+	review.Fresh = len(review.FreshnessFindings) == 0
+	return nil
 }

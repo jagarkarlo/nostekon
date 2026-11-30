@@ -2,7 +2,7 @@
 
 .cross-workspace .library-heading { flex-direction: row; align-items: center; }
 .cross-workspace h1 { font-size: 24px; }
-.cross-topology { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(0, 1fr); align-items: center; gap: 16px; margin: 28px 0 0; padding: 24px 0; border-block: 1px solid var(--line); }
+.cross-topology { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(0, 1fr); align-items: center; gap: 16px; margin: 28px 0 0; padding: 24px 0; border-block: 1px solid var(--line); }
 .cross-topology > div { display: grid; justify-items: center; text-align: center; gap: 8px; min-width: 0; }
 .cross-topology > div > svg { color: var(--accent); }
 .cross-topology span { color: var(--ink-3); font-size: 12px; }
@@ -17,6 +17,10 @@
 .cross-case[aria-pressed=true] { text-decoration: underline; text-underline-offset: 4px; }
 .cross-verdict { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-size: 13px; }
 .cross-verdict svg { flex: none; }
+.cross-verdict.unchecked { color: var(--ink-3); }
+.cross-target { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 16px 0 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.cross-target svg { flex: none; color: var(--ink-3); }
+.cross-target span + span { color: var(--ink-3); }
 .cross-detail { margin-top: 32px; }
 .cross-detail > header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 .cross-detail h2 { font-size: 20px; margin: 0; overflow-wrap: anywhere; }
