@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -59,16 +60,30 @@ type Finding struct {
 	Detail string `json:"detail"`
 }
 
+// CrossStoreRPO measures acknowledged-revision loss and point-in-time holes across both stores.
+type CrossStoreRPO struct {
+	Seconds           float64  `json:"seconds"`
+	Acknowledged      int      `json:"acknowledged"`
+	Recovered         int      `json:"recovered"`
+	Lost              int      `json:"lost"`
+	Holes             int      `json:"holes"`
+	Consistent        bool     `json:"consistent"`
+	RecoveryPoint     *string  `json:"recoveryPoint"`
+	FirstLostAt       *string  `json:"firstLostAt"`
+	ResolutionSeconds *float64 `json:"resolutionSeconds"`
+}
+
 type Review struct {
-	RestorePassed     bool      `json:"restorePassed"`
-	HealthPassed      bool      `json:"healthPassed"`
-	RowCountPassed    bool      `json:"rowCountPassed"`
-	Consistent        bool      `json:"consistent"`
-	FreshnessChecked  bool      `json:"freshnessChecked"`
-	Fresh             bool      `json:"fresh"`
-	Passed            bool      `json:"passed"`
-	Findings          []Finding `json:"findings"`
-	FreshnessFindings []Finding `json:"freshnessFindings"`
+	RestorePassed     bool           `json:"restorePassed"`
+	HealthPassed      bool           `json:"healthPassed"`
+	RowCountPassed    bool           `json:"rowCountPassed"`
+	Consistent        bool           `json:"consistent"`
+	FreshnessChecked  bool           `json:"freshnessChecked"`
+	Fresh             bool           `json:"fresh"`
+	Passed            bool           `json:"passed"`
+	RPO               *CrossStoreRPO `json:"rpo,omitempty"`
+	Findings          []Finding      `json:"findings"`
+	FreshnessFindings []Finding      `json:"freshnessFindings"`
 }
 
 func Parse(source []byte) (Evidence, error) {
@@ -223,7 +238,7 @@ func Evaluate(evidence Evidence) (Review, error) {
 		}
 	}
 	if evidence.Freshness != nil {
-		if err := evaluateFreshness(evidence, &review); err != nil {
+		if err := evaluateFreshness(evidence, objects, &review); err != nil {
 			return Review{Findings: []Finding{}, FreshnessFindings: []Finding{}}, err
 		}
 	}
@@ -249,8 +264,13 @@ type revision struct {
 	bytes  int64
 }
 
+type acknowledgedEvent struct {
+	key string
+	at  time.Time
+}
+
 // evaluateFreshness compares each restored record with the latest revision acknowledged by the recovery target.
-func evaluateFreshness(evidence Evidence, review *Review) error {
+func evaluateFreshness(evidence Evidence, objects map[string]Object, review *Review) error {
 	contract := evidence.Freshness
 	target, err := parseTimestamp(contract.RecoveryTarget)
 	if err != nil {
@@ -261,6 +281,7 @@ func evaluateFreshness(evidence Evidence, review *Review) error {
 	}
 	history := map[string][]revision{}
 	var order []string
+	var events []acknowledgedEvent
 	for _, acknowledgement := range contract.Acknowledged {
 		if !validObject(acknowledgement.Key, acknowledgement.SHA256, acknowledgement.Bytes) {
 			return fmt.Errorf("invalid acknowledged revision metadata")
@@ -278,6 +299,9 @@ func evaluateFreshness(evidence Evidence, review *Review) error {
 			}
 		}
 		history[acknowledgement.Key] = append(history[acknowledgement.Key], revision{at, acknowledgement.SHA256, acknowledgement.Bytes})
+		if !at.After(target) {
+			events = append(events, acknowledgedEvent{acknowledgement.Key, at})
+		}
 	}
 	latest := map[string]revision{}
 	for key, revisions := range history {
@@ -287,9 +311,9 @@ func evaluateFreshness(evidence Evidence, review *Review) error {
 			}
 		}
 	}
-	recorded := map[string]bool{}
+	documentsByKey := make(map[string]Document, len(evidence.Documents))
 	for _, document := range evidence.Documents {
-		recorded[document.Key] = true
+		documentsByKey[document.Key] = document
 		expected, exists := latest[document.Key]
 		if exists && expected.sha256 == document.SHA256 && expected.bytes == document.Bytes {
 			continue
@@ -305,11 +329,82 @@ func evaluateFreshness(evidence Evidence, review *Review) error {
 		}
 	}
 	for _, key := range order {
-		if _, due := latest[key]; due && !recorded[key] {
+		if _, due := latest[key]; due && len(documentsByKey[key].Key) == 0 {
 			review.FreshnessFindings = append(review.FreshnessFindings, Finding{"lost-record", key, "A revision acknowledged by the recovery target has no restored record."})
 		}
 	}
+	review.RPO = measureCrossStoreRPO(documentsByKey, objects, history, events, target)
 	review.FreshnessChecked = true
 	review.Fresh = len(review.FreshnessFindings) == 0
 	return nil
+}
+
+func measureCrossStoreRPO(documents map[string]Document, objects map[string]Object, history map[string][]revision, events []acknowledgedEvent, target time.Time) *CrossStoreRPO {
+	sort.Slice(events, func(left, right int) bool {
+		if !events[left].at.Equal(events[right].at) {
+			return events[left].at.Before(events[right].at)
+		}
+		return events[left].key < events[right].key
+	})
+	jointRecoveredAt := map[string]time.Time{}
+	for key, revisions := range history {
+		document, hasDoc := documents[key]
+		object, hasObj := objects[key]
+		if !hasDoc || !hasObj || document.SHA256 != object.SHA256 || document.Bytes != object.Bytes {
+			continue
+		}
+		for _, candidate := range revisions {
+			if current, ok := jointRecoveredAt[key]; !candidate.at.After(target) && candidate.sha256 == document.SHA256 && candidate.bytes == document.Bytes && (!ok || candidate.at.After(current)) {
+				jointRecoveredAt[key] = candidate.at
+			}
+		}
+	}
+	recovered := make([]bool, len(events))
+	prefix, lastRecovered, firstLost, lost := len(events), -1, -1, 0
+	for index, event := range events {
+		at, ok := jointRecoveredAt[event.key]
+		recovered[index] = ok && !event.at.After(at)
+		if recovered[index] {
+			lastRecovered = index
+			continue
+		}
+		lost++
+		if firstLost < 0 {
+			firstLost, prefix = index, index
+		}
+	}
+	holes := 0
+	for index, ok := range recovered {
+		if !ok && index < lastRecovered {
+			holes++
+		}
+	}
+	result := &CrossStoreRPO{
+		Acknowledged: len(events),
+		Recovered:    len(events) - lost,
+		Lost:         lost,
+		Holes:        holes,
+		Consistent:   holes == 0,
+	}
+	if prefix > 0 {
+		point := events[prefix-1].at.UTC().Format(time.RFC3339Nano)
+		result.RecoveryPoint = &point
+	}
+	if firstLost >= 0 {
+		first := events[firstLost].at.UTC().Format(time.RFC3339Nano)
+		result.FirstLostAt = &first
+	}
+	if prefix > 0 && firstLost >= 0 {
+		gap := events[firstLost].at.Sub(events[prefix-1].at).Seconds()
+		result.ResolutionSeconds = &gap
+	}
+	switch {
+	case lost == 0:
+		result.Seconds = 0
+	case prefix > 0:
+		result.Seconds = target.Sub(events[prefix-1].at).Seconds()
+	default:
+		result.Seconds = target.Sub(events[0].at).Seconds()
+	}
+	return result
 }

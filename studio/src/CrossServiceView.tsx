@@ -14,6 +14,15 @@ function FreshnessVerdict({ review }: { review: ReviewedCase["review"] }) {
   return <Verdict passed={review.fresh} />;
 }
 
+const formatRpoSeconds = (seconds: number) => `${Number.isInteger(seconds) ? seconds : seconds.toFixed(2).replace(/\.?0+$/, "")}s`;
+
+function RpoVerdict({ rpo }: { rpo: ReviewedCase["review"]["rpo"] }) {
+  if (!rpo) return <span className="cross-verdict unchecked"><CircleDashed size={15} />Not measured</span>;
+  if (rpo.lost === 0 && rpo.holes === 0) return <span className="cross-verdict ok"><CheckCircle2 size={15} />0s</span>;
+  const suffix = rpo.holes > 0 ? ` · ${rpo.holes} ${rpo.holes === 1 ? "hole" : "holes"}` : ` · ${rpo.lost} lost`;
+  return <span className="cross-verdict bad"><XCircle size={15} />{formatRpoSeconds(rpo.seconds)}{suffix}</span>;
+}
+
 function download(bytes: Uint8Array, name: string, type: string) {
   const link = document.createElement("a");
   const buffer = new Uint8Array(bytes).buffer;
@@ -103,7 +112,7 @@ export function CrossServiceView({ onReachability }: { onReachability: (online: 
     {error && <p className="profile-problem" role="alert"><XCircle size={16} />{error}</p>}
     {!!cases.length && <>
       <table className="cross-matrix" aria-label="Recovery check matrix">
-        <thead><tr><th>Case</th><th>Restore</th><th>Health</th><th>Row count</th><th>Cross-service</th><th>Freshness</th></tr></thead>
+        <thead><tr><th>Case</th><th>Restore</th><th>Health</th><th>Row count</th><th>Cross-service</th><th>Freshness</th><th>Exact RPO</th></tr></thead>
         <tbody>{cases.map((item, index) => <tr key={item.name} data-selected={selected === index}>
           <th scope="row"><button type="button" className="cross-case" aria-pressed={selected === index} onClick={() => setSelected(index)}>{item.evidence.scenario}</button></th>
           <td data-label="Restore"><Verdict passed={item.review.restorePassed} /></td>
@@ -111,12 +120,18 @@ export function CrossServiceView({ onReachability }: { onReachability: (online: 
           <td data-label="Row count"><Verdict passed={item.review.rowCountPassed} /></td>
           <td data-label="Cross-service"><Verdict passed={item.review.consistent} /></td>
           <td data-label="Freshness"><FreshnessVerdict review={item.review} /></td>
+          <td data-label="Exact RPO"><RpoVerdict rpo={item.review.rpo} /></td>
         </tr>)}</tbody>
       </table>
       {active && <section className="cross-detail" aria-label="Selected recovery case">
         <header><h2>{active.evidence.scenario}</h2><Verdict passed={active.review.passed} /><span>{active.evidence.documents.length} records / {active.evidence.objects.length} objects</span></header>
         {active.evidence.freshness ? <p className="cross-target"><Clock size={15} /><span>Recovery target <code>{active.evidence.freshness.recoveryTarget}</code></span><span>{active.evidence.freshness.acknowledged.length} acknowledged revisions</span></p>
           : <p className="cross-target"><CircleDashed size={15} />No acknowledgement record supplied; an outdated but mutually consistent restore cannot be detected.</p>}
+        {active.review.rpo && <p className="cross-target">
+          <span>Exact cross-store RPO <code>{formatRpoSeconds(active.review.rpo.seconds)}</code></span>
+          <span>{active.review.rpo.recovered}/{active.review.rpo.acknowledged} acknowledged revisions jointly recovered</span>
+          <span>{active.review.rpo.holes} point-in-time {active.review.rpo.holes === 1 ? "hole" : "holes"}</span>
+        </p>}
         {findings.length ? <ul className="cross-findings">{findings.map((finding, index) => <li key={index}><XCircle size={16} /><div><strong>{finding.key}</strong><code>{finding.code}</code><p>{finding.detail}</p></div></li>)}</ul> : <p className="ok">No cross-service or freshness findings in the supplied observations.</p>}
         <div className="cross-objects">{keys.map(key => {
           const record = active.evidence.documents.find(item => item.key === key);

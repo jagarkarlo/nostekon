@@ -28,18 +28,28 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto(process.env.NOSTEKON_APP_URL ? "/#/recovery" : "/demo/#/recovery");
     await page.getByRole("button", { name: "Run fixtures", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("5 cases reviewed");
-    await expect(page.getByRole("status")).toContainText("4 failed");
+    await expect(page.getByRole("status")).toContainText("6 cases reviewed");
+    await expect(page.getByRole("status")).toContainText("5 failed");
     const matrix = page.getByRole("table", { name: "Recovery check matrix" });
     await expect(matrix.getByRole("row").filter({ hasText: "consistent" }).getByText("Pass", { exact: true })).toHaveCount(5);
+    await expect(matrix.getByRole("row").filter({ hasText: "consistent" })).toContainText("0s");
     for (const scenario of ["missing", "stale", "orphan", "outdated"]) {
       const row = matrix.getByRole("row").filter({ hasText: scenario });
       await expect(row.getByText("Pass", { exact: true })).toHaveCount(4);
       await expect(row.getByText("Fail", { exact: true })).toHaveCount(1);
     }
+    const skewRow = matrix.getByRole("row").filter({ hasText: "skew" });
+    await expect(skewRow.getByText("Pass", { exact: true })).toHaveCount(2);
+    await expect(skewRow.getByText("Fail", { exact: true })).toHaveCount(3);
+    await expect(skewRow).toContainText("600s · 1 hole");
+    await page.getByRole("button", { name: "skew", exact: true }).click();
+    await expect(page.getByLabel("Selected recovery case")).toContainText("Exact cross-store RPO");
+    await expect(page.getByLabel("Selected recovery case")).toContainText("2/5 acknowledged revisions jointly recovered");
+    await expect(page.getByLabel("Selected recovery case")).toContainText("lost-record");
     await page.getByRole("button", { name: "outdated", exact: true }).click();
     await expect(page.getByLabel("Selected recovery case")).toContainText("outdated-record");
     await expect(page.getByLabel("Selected recovery case")).toContainText("Recovery target");
+    await expect(page.getByLabel("Selected recovery case")).toContainText("595s");
     await page.locator(".cross-objects summary").filter({ hasText: "manual.txt" }).click();
     const outdatedHashes = await page.locator(".cross-objects details[open] code").allTextContents();
     expect(outdatedHashes).toHaveLength(3);
@@ -65,10 +75,10 @@ for (const width of [390, 1440]) {
     const originalPath = await (await downloaded).path();
     const originalZip = unzipSync(new Uint8Array(await readFile(originalPath!)));
     const originals = Object.entries(originalZip).map(([name, bytes]) => ({ name, mimeType: "application/json", buffer: Buffer.from(bytes) }));
-    expect(originals).toHaveLength(5);
+    expect(originals).toHaveLength(6);
     await page.getByTestId("cross-evidence-input").setInputFiles(originals);
     await expect(page.getByRole("status")).toContainText("Imported observations; capture not authenticated");
-    await expect(page.getByRole("status")).toContainText("4 failed");
+    await expect(page.getByRole("status")).toContainText("5 failed");
     const exportedAgain = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export original evidence ZIP" }).click();
     const secondPath = await (await exportedAgain).path();
@@ -78,6 +88,7 @@ for (const width of [390, 1440]) {
     await page.getByTestId("cross-evidence-input").setInputFiles({ name: "legacy.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(legacy)) });
     await expect(page.getByRole("status")).toContainText("0 failed");
     await expect(matrix.getByText("Not checked", { exact: true })).toHaveCount(1);
+    await expect(matrix.getByText("Not measured", { exact: true })).toHaveCount(1);
     await expect(page.getByLabel("Selected recovery case")).toContainText("No acknowledgement record supplied");
     await page.getByTestId("cross-evidence-input").setInputFiles({ name: "bom.json", mimeType: "application/json", buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), originals[0].buffer]) });
     await expect(page.getByRole("alert")).toBeVisible();

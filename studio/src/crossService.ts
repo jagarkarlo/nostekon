@@ -7,9 +7,14 @@ export interface Evidence {
   freshness?: { recoveryTarget: string; acknowledged: Acknowledgement[] };
 }
 export interface Finding { code: string; key: string; detail: string }
+export interface CrossStoreRPO {
+  seconds: number; acknowledged: number; recovered: number; lost: number; holes: number;
+  consistent: boolean; recoveryPoint: string | null; firstLostAt: string | null; resolutionSeconds: number | null;
+}
 export interface Review {
   restorePassed: boolean; healthPassed: boolean; rowCountPassed: boolean; consistent: boolean;
   freshnessChecked: boolean; fresh: boolean; passed: boolean;
+  rpo?: CrossStoreRPO;
   findings: Finding[]; freshnessFindings: Finding[];
 }
 export interface Source { name: string; source: string }
@@ -24,6 +29,8 @@ export async function fixtureSources(): Promise<Source[]> {
   const manual = await describe("manual.txt", "Nostekon manual revision 2.\n");
   const invoice = await describe("invoice.txt", "Synthetic invoice INV-002: 42 EUR.\n");
   const early = await describe("manual.txt", "Nostekon manual revision 1.\n");
+  const amendedInvoice = await describe("invoice.txt", "Synthetic invoice INV-002: 49 EUR (amended).\n");
+  const receipt = await describe("receipt.txt", "Synthetic payment receipt RCPT-002.\n");
   const orphan = await describe("unreferenced.txt", "Synthetic unreferenced attachment.\n");
   const documents = [{ id: 1, ...manual }, { id: 2, ...invoice }];
   const freshness = { recoveryTarget: "2026-11-30T10:10:00.000000Z", acknowledged: [
@@ -31,22 +38,42 @@ export async function fixtureSources(): Promise<Source[]> {
     { ...invoice, acknowledgedAt: "2026-11-30T10:00:05.000000Z" },
     { ...manual, acknowledgedAt: "2026-11-30T10:05:00.000000Z" },
   ] };
-  const cases: Record<string, [Evidence["documents"], StoredObject[]]> = {
-    consistent: [documents, [invoice, manual]], missing: [documents, [manual]], stale: [documents, [invoice, early]],
-    orphan: [documents, [invoice, manual, orphan]], outdated: [[{ id: 1, ...early }, { id: 2, ...invoice }], [invoice, early]],
+  const skewFreshness = { recoveryTarget: freshness.recoveryTarget, acknowledged: [
+    ...freshness.acknowledged,
+    { ...amendedInvoice, acknowledgedAt: "2026-11-30T10:06:00.000000Z" },
+    { ...receipt, acknowledgedAt: "2026-11-30T10:07:00.000000Z" },
+  ] };
+  const cases: Record<string, [Evidence["documents"], StoredObject[], number, Evidence["freshness"]]> = {
+    consistent: [documents, [invoice, manual], 2, freshness],
+    missing: [documents, [manual], 2, freshness],
+    stale: [documents, [invoice, early], 2, freshness],
+    orphan: [documents, [invoice, manual, orphan], 2, freshness],
+    outdated: [[{ id: 1, ...early }, { id: 2, ...invoice }], [invoice, early], 2, freshness],
+    skew: [documents, [amendedInvoice, manual, receipt], 3, skewFreshness],
   };
   return Object.entries(cases)
-    .map(([scenario, [rows, objects]]) => ({ name: `${scenario}.json`, source: JSON.stringify({ version: 1, scenario, expectedDocuments: 2,
-      databaseHealthy: true, objectStoreHealthy: true, databaseRestored: true, objectsRestored: true, documents: rows, objects, freshness }, null, 2) + "\n" }));
+    .map(([scenario, [rows, objects, expectedDocuments, activeFreshness]]) => ({ name: `${scenario}.json`, source: JSON.stringify({ version: 1, scenario, expectedDocuments,
+      databaseHealthy: true, objectStoreHealthy: true, databaseRestored: true, objectsRestored: true, documents: rows, objects, freshness: activeFreshness }, null, 2) + "\n" }));
 }
 
 const isFindings = (value: unknown) => Array.isArray(value) && value.length <= 2000 && value.every(item => item && typeof item === "object"
   && ["code", "key", "detail"].every(key => typeof (item as Record<string, unknown>)[key] === "string"));
 
+const isRpo = (value: unknown): value is CrossStoreRPO => {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return ["seconds", "acknowledged", "recovered", "lost", "holes"].every(key => typeof record[key] === "number" && Number.isFinite(record[key]))
+    && typeof record.consistent === "boolean"
+    && (record.recoveryPoint === null || typeof record.recoveryPoint === "string")
+    && (record.firstLostAt === null || typeof record.firstLostAt === "string")
+    && (record.resolutionSeconds === null || (typeof record.resolutionSeconds === "number" && Number.isFinite(record.resolutionSeconds)));
+};
+
 function isReview(value: unknown): value is Review {
   if (!value || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
   return ["restorePassed", "healthPassed", "rowCountPassed", "consistent", "freshnessChecked", "fresh", "passed"].every(key => typeof record[key] === "boolean")
+    && (record.rpo === undefined || isRpo(record.rpo))
     && isFindings(record.findings) && isFindings(record.freshnessFindings);
 }
 

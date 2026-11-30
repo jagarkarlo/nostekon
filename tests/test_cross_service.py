@@ -1,10 +1,11 @@
 import hashlib
 import json
 import os
+import sys
 
 import pytest
 
-from nostekon.cross_service import DockerLab, fixture_cases, main
+from nostekon.cross_service import EXPECTED_DIAGNOSTICS, DockerLab, fixture_cases, main
 
 
 def test_fixture_ground_truth():
@@ -15,8 +16,9 @@ def test_fixture_ground_truth():
         "stale",
         "orphan",
         "outdated",
+        "skew",
     ]
-    clean, missing, stale, orphan, _ = cases
+    clean, missing, stale, orphan, _, skew = cases
     assert (
         clean["documents"][0]["sha256"]
         == hashlib.sha256(b"Nostekon manual revision 2.\n").hexdigest()
@@ -25,10 +27,14 @@ def test_fixture_ground_truth():
     assert [item["key"] for item in missing["objects"]] == ["manual.txt"]
     assert stale["objects"][1]["sha256"] != clean["documents"][0]["sha256"]
     assert len(orphan["objects"]) == 3
+    assert skew["expectedDocuments"] == 3 and len(skew["documents"]) == 2
+    assert [item["key"] for item in skew["objects"]] == ["invoice.txt", "manual.txt", "receipt.txt"]
 
 
-def test_outdated_case_is_mutually_consistent_but_behind_acknowledgements():
-    outdated = fixture_cases()[-1]
+def test_outdated_and_skew_freshness_contracts():
+    cases = fixture_cases()
+    outdated = next(item for item in cases if item["scenario"] == "outdated")
+    skew = next(item for item in cases if item["scenario"] == "skew")
     early = hashlib.sha256(b"Nostekon manual revision 1.\n").hexdigest()
     manual = next(item for item in outdated["documents"] if item["key"] == "manual.txt")
     stored = next(item for item in outdated["objects"] if item["key"] == "manual.txt")
@@ -39,7 +45,10 @@ def test_outdated_case_is_mutually_consistent_but_behind_acknowledgements():
         if item["key"] == "manual.txt"
     ]
     assert revisions[0] == early and revisions[-1] != early
-    assert all(case["freshness"] == outdated["freshness"] for case in fixture_cases())
+    assert all(
+        case["freshness"] == outdated["freshness"] for case in cases if case["scenario"] != "skew"
+    )
+    assert len(skew["freshness"]["acknowledged"]) == len(outdated["freshness"]["acknowledged"]) + 2
 
 
 def test_fixture_export_is_explicit_and_does_not_overwrite(tmp_path):
@@ -47,9 +56,58 @@ def test_fixture_export_is_explicit_and_does_not_overwrite(tmp_path):
     assert main(["--fixtures", "--output", str(output)]) == 0
     manifest = json.loads((output / "experiment.json").read_text())
     assert manifest["capture"] == "fixture"
-    assert len(manifest["cases"]) == 5
+    assert len(manifest["cases"]) == 6
     assert output.stat().st_mode & 0o777 == 0o700
     assert main(["--fixtures", "--output", str(output)]) == 2
+
+
+def test_multi_trial_and_scaled_document_benchmark(tmp_path):
+    reviewer = tmp_path / "stub-reviewer"
+    table = {
+        name: {
+            "passed": passed,
+            "findings": [{"code": code} for code in sorted(findings)],
+            "freshnessFindings": [{"code": code} for code in sorted(freshness)],
+            "rpo": {"seconds": 0.0 if passed else 60.0, "lost": lost, "holes": holes},
+        }
+        for name, (passed, findings, freshness, lost, holes) in EXPECTED_DIAGNOSTICS.items()
+    }
+    reviewer.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, sys\n"
+        f"TABLE = {table!r}\n"
+        "case = json.loads(pathlib.Path(sys.argv[1]).read_text())\n"
+        "verdict = TABLE[case['scenario']]\n"
+        "print(json.dumps(verdict))\n"
+        "raise SystemExit(0 if verdict['passed'] else 1)\n",
+        encoding="utf-8",
+    )
+    reviewer.chmod(0o755)
+    output = tmp_path / "multi"
+    assert (
+        main(
+            [
+                "--fixtures",
+                "--trials",
+                "3",
+                "--documents",
+                "5",
+                "--reviewer",
+                str(reviewer),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    benchmark = json.loads((output / "benchmark.json").read_text())
+    assert benchmark["trials"] == 3 and benchmark["documents"] == 5
+    assert benchmark["totalCases"] == 18
+    assert benchmark["reviewer"]["falsePositives"] == 0
+    assert benchmark["reviewer"]["falseNegatives"] == 0
+    assert benchmark["reviewer"]["exactDiagnosticMatches"] == 18
+    sample = json.loads((output / "trial-002" / "skew.json").read_text())
+    assert sample["expectedDocuments"] == 6 and len(sample["documents"]) == 5
 
 
 def test_lab_refuses_remote_docker():
@@ -126,14 +184,17 @@ def test_real_postgres_object_store_recovery(tmp_path):
     assert manifest["capture"] == "docker" and manifest["status"] == "captured"
     assert manifest["cleanupFailures"] == []
     acknowledgements = json.loads((output / "acknowledgements.json").read_text())
+    skew_acknowledgements = json.loads((output / "acknowledgements-skew.json").read_text())
     expected = fixture_cases()
     for captured, case in zip(manifest["cases"], expected, strict=True):
-        assert captured["freshness"] == acknowledgements
+        want_freshness = skew_acknowledgements if case["scenario"] == "skew" else acknowledgements
+        assert captured["freshness"] == want_freshness
         assert {**captured, "freshness": None} == {**case, "freshness": None}
     revisions = [item["sha256"] for item in acknowledgements["acknowledged"]]
     assert revisions == [item["sha256"] for item in expected[0]["freshness"]["acknowledged"]]
+    assert len(skew_acknowledgements["acknowledged"]) == 5
     assert (output / "database.dump").read_bytes().startswith(b"PGDMP")
     assert (output / "database-t0.dump").read_bytes().startswith(b"PGDMP")
-    for name in ("consistent", "missing", "stale", "orphan", "outdated"):
+    for name in ("consistent", "missing", "stale", "orphan", "outdated", "skew"):
         capture = json.loads((output / f"{name}-capture.json").read_text())
         assert capture["faultConfirmed"] is True

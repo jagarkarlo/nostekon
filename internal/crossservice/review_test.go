@@ -86,7 +86,7 @@ func TestFreshnessIsOptionalAndStrict(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	document := Document{ID: 1, Key: "manual.txt", SHA256: digest, Bytes: 12}
 	review, err := Evaluate(freshnessEvidence(document, nil))
-	if err != nil || !review.Passed || review.FreshnessChecked || review.Fresh || review.FreshnessFindings == nil {
+	if err != nil || !review.Passed || review.FreshnessChecked || review.Fresh || review.RPO != nil || review.FreshnessFindings == nil {
 		t.Fatalf("evidence without a contract must pass without claiming freshness: %+v %v", review, err)
 	}
 	valid := Acknowledgement{Key: "manual.txt", SHA256: digest, Bytes: 12, AcknowledgedAt: "2026-11-30T10:00:00Z"}
@@ -148,5 +148,51 @@ func TestReviewDetectsDefectsDespiteHealthyServices(t *testing.T) {
 				t.Fatalf("want %s finding, got %+v", test.want, review)
 			}
 		})
+	}
+}
+
+func TestCrossStoreRPOMeasuresTailLossAndTornObjectHoles(t *testing.T) {
+	rev1, inv1, rev2, inv2, rcpt := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64), strings.Repeat("5", 64)
+	base := &Freshness{RecoveryTarget: "2026-11-30T10:10:00Z", Acknowledged: []Acknowledgement{
+		{Key: "manual.txt", SHA256: rev1, Bytes: 28, AcknowledgedAt: "2026-11-30T10:00:00Z"},
+		{Key: "invoice.txt", SHA256: inv1, Bytes: 35, AcknowledgedAt: "2026-11-30T10:00:05Z"},
+		{Key: "manual.txt", SHA256: rev2, Bytes: 28, AcknowledgedAt: "2026-11-30T10:05:00Z"},
+	}}
+	outdated, err := Evaluate(Evidence{
+		Version: 1, Scenario: "outdated", ExpectedDocuments: 2,
+		DatabaseHealthy: true, ObjectStoreHealthy: true, DatabaseRestored: true, ObjectsRestored: true,
+		Documents: []Document{{ID: 1, Key: "manual.txt", SHA256: rev1, Bytes: 28}, {ID: 2, Key: "invoice.txt", SHA256: inv1, Bytes: 35}},
+		Objects:   []Object{{Key: "invoice.txt", SHA256: inv1, Bytes: 35}, {Key: "manual.txt", SHA256: rev1, Bytes: 28}},
+		Freshness: base,
+	})
+	if err != nil || outdated.RPO == nil || outdated.RPO.Seconds != 595 || outdated.RPO.Recovered != 2 || outdated.RPO.Lost != 1 || outdated.RPO.Holes != 0 || !outdated.RPO.Consistent {
+		t.Fatalf("unexpected outdated RPO: %+v err=%v", outdated.RPO, err)
+	}
+	if outdated.RPO.ResolutionSeconds == nil || *outdated.RPO.ResolutionSeconds != 295 {
+		t.Fatalf("unexpected outdated resolution: %+v", outdated.RPO.ResolutionSeconds)
+	}
+
+	// Backup-window skew: pg_dump ran before invoice rev2 and receipt.txt, while object backup ran after both.
+	skewContract := &Freshness{RecoveryTarget: "2026-11-30T10:10:00Z", Acknowledged: append(append([]Acknowledgement{}, base.Acknowledged...),
+		Acknowledgement{Key: "invoice.txt", SHA256: inv2, Bytes: 45, AcknowledgedAt: "2026-11-30T10:06:00Z"},
+		Acknowledgement{Key: "receipt.txt", SHA256: rcpt, Bytes: 37, AcknowledgedAt: "2026-11-30T10:07:00Z"},
+	)}
+	skew, err := Evaluate(Evidence{
+		Version: 1, Scenario: "skew", ExpectedDocuments: 3,
+		DatabaseHealthy: true, ObjectStoreHealthy: true, DatabaseRestored: true, ObjectsRestored: true,
+		Documents: []Document{{ID: 1, Key: "manual.txt", SHA256: rev2, Bytes: 28}, {ID: 2, Key: "invoice.txt", SHA256: inv1, Bytes: 35}},
+		Objects: []Object{
+			{Key: "invoice.txt", SHA256: inv2, Bytes: 45},
+			{Key: "manual.txt", SHA256: rev2, Bytes: 28},
+			{Key: "receipt.txt", SHA256: rcpt, Bytes: 37},
+		},
+		Freshness: skewContract,
+	})
+	if err != nil || skew.Passed || skew.RowCountPassed || skew.Consistent || skew.Fresh {
+		t.Fatalf("skew must fail row count, cross-service and freshness: %+v err=%v", skew, err)
+	}
+	// invoice.txt is torn across stores (DB rev1 vs object rev2), creating a hole before manual.txt@10:05:00Z.
+	if skew.RPO == nil || skew.RPO.Acknowledged != 5 || skew.RPO.Recovered != 2 || skew.RPO.Lost != 3 || skew.RPO.Holes != 1 || skew.RPO.Consistent || skew.RPO.Seconds != 600 {
+		t.Fatalf("unexpected skew RPO: %+v", skew.RPO)
 	}
 }

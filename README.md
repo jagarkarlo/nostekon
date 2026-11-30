@@ -561,11 +561,15 @@ go run ./cmd/nostekon-crossservice .lab/cross-service-fixtures/consistent.json
 ```
 
 The reviewer separates restore, health and row-count baselines from
-`missing-object`, `content-mismatch` and `orphan-object` findings, and checks an
-optional external acknowledgement contract to detect mutually consistent but
-outdated restores (`outdated-record`, `unexpected-revision`, `lost-record`).
-Evidence without an acknowledgement record reports `freshnessChecked: false`
-rather than claiming freshness. See the
+`missing-object`, `content-mismatch` and `orphan-object` findings, checks an
+optional external acknowledgement contract (`outdated-record`,
+`unexpected-revision`, `lost-record`), and computes exact cross-store RPO and
+point-in-time holes across both stores. A sixth `skew` scenario exercises live
+writes between `pg_dump` and object capture, and `--trials` / `--documents` /
+`--reviewer` run repeated multi-document Docker benchmarks (`120/120` exact
+diagnostic matches and `0` false alarms across 20 local trials). Evidence
+without an acknowledgement record reports `freshnessChecked: false` rather than
+claiming freshness. See the
 [cross-service recovery guide](site/src/content/docs/guides/cross-service-recovery.md).
 
 ## Related projects
