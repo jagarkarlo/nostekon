@@ -17,6 +17,7 @@ Nostekon tests whether an application and its data can recover, not just whether
 | Try the report evaluator without installing anything | [Open the full Studio demo](/demo/index.html) |
 | Install the CLI and local Studio | [Installation](start.md) |
 | Execute a real source-loss and restore drill | [First restore drill](guides/k3d-isolated-restore.md) |
+| Check PostgreSQL and object-store recovery consistency | [Cross-service recovery experiment](guides/cross-service-recovery.md) |
 | Reject a failed or incomplete recovery in CI | [Recovery gate](guides/ci-recovery-gate.md) |
 
 ## What You Can Run Today

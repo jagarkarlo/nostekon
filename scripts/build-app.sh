@@ -45,7 +45,7 @@ for target in $targets; do
   if [[ "$os" == windows ]]; then extension=.exe; fi
   bundle="$temporary/nostekon-${os}-${arch}"
   mkdir -p "$bundle/studio"
-  for tool in nostekon-api nostekon-report nostekon-attest; do
+  for tool in nostekon-api nostekon-report nostekon-attest nostekon-crossservice; do
     CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="$ldflags" -o "$bundle/$tool$extension" "./cmd/$tool"
   done
   cp -R studio/dist/. "$bundle/studio/"

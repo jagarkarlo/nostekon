@@ -80,7 +80,7 @@ jobs:
             ./evidence/latest-restore.run.json
 ```
 
-Pin `@main` to a commit SHA for reproducible gates. Release `v0.1.0` predates the rename and is only installable as `github.com/jagarkarlo/checkride/cmd/checkride-report@v0.1.0`.
+Pin `@main` to a commit SHA or a release tag starting at `@v0.2.0` for reproducible gates. Release `v0.1.0` predates the rename and is only installable as `github.com/jagarkarlo/checkride/cmd/checkride-report@v0.1.0`.
 
 If the latest restore failed or exceeded the target RTO, `nostekon-report` exits with code `1`, halting the deployment pipeline.
 

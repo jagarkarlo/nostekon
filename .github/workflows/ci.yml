@@ -168,6 +168,7 @@ jobs:
           mkdir extracted
           tar -xzf nostekon-app_linux_amd64.tar.gz -C extracted
           extracted/nostekon-api --version
+          test -x extracted/nostekon-crossservice
       - uses: actions/upload-artifact@v7
         with:
           name: nostekon-app-linux-amd64

@@ -58,9 +58,9 @@ const initial = artifacts.find(file => file.platform === "linux" && file.archite
     </ol>
   </div></section>
   <section class="section"><div class="wrap">
-    <div class="section-head"><h2>Choose your installation</h2><p class="section-lead">Nostekon is pre-alpha. A renamed tag release has not been published; the historical v0.1.0 package is not the current app.</p></div>
+    <div class="section-head"><h2>Choose your installation</h2><p class="section-lead">Nostekon is pre-alpha. Use GitHub pre-releases starting at v0.2.0 or build from source; the historical v0.1.0 tag predates the rename.</p></div>
     <dl class="facts">
-      <div><dt>CI build artifacts</dt><dd>A successful Studio job creates a Linux x86-64 archive and checksums. GitHub sign-in may be required, and artifacts expire after seven days. <a class="link" href="https://github.com/jagarkarlo/nostekon/actions/workflows/ci.yml">View CI builds</a></dd></div>
+      <div><dt>GitHub pre-releases and CI</dt><dd>Tagged pre-releases starting at v0.2.0 publish Linux, macOS and Windows bundles with SHA256SUMS, including Studio and the report, attestation and cross-service CLIs. Successful CI Studio jobs also upload a seven-day Linux x86-64 artifact. <a class="link" href="https://github.com/jagarkarlo/nostekon/releases">View releases</a></dd></div>
       <div><dt>Build a portable app</dt><dd>The shared builder creates Linux, macOS and Windows packages for x86-64 and ARM64. Unix launchers and a Windows command launcher are included. <a class="link" href="/docs/guides/portable-app/#obtain-a-matching-build">Build from source</a></dd></div>
       <div><dt>Use Docker</dt><dd>Studio and the same Go engine run in a confined localhost container with lab execution disabled. <a class="link" href="/docs/start/#run-the-packaged-app">Container installation</a></dd></div>
       <div><dt>Keep your originals</dt><dd>Browser storage belongs to its host and port. Back up exact run evidence and sidecars before moving; restore re-evaluates recovery and never imports trust. <a class="link" href="/docs/guides/portable-app/#back-up-before-moving">Back up and move</a></dd></div>

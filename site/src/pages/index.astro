@@ -81,6 +81,7 @@ const steps = [
         <div><dt>Rehearse an existing backup</dt><dd>Restore a bounded PostgreSQL custom-format archive into a disposable local database. Check snapshot row counts and optional semantic rules. <a class="link" href="/docs/guides/postgresql-backup-rehearsal/">Backup rehearsal guide</a>.</dd></div>
         <div><dt>Choose the checks that matter</dt><dd>Author not-null, uniqueness and foreign-key profiles in Studio, then export exact JSON for the runner. Validating a profile checks its structure, not your data. <a class="link" href="/demo/index.html#/profiles">Author a validation profile</a>.</dd></div>
         <div><dt>Reopen and compare originals</dt><dd>Save runs, compare outcomes and transfer original evidence with attached plans or signatures. Imported files never grant trust, and a valid signature never overrides a failed recovery. <a class="link" href="/demo/index.html#/runs">Browse recovery evidence</a>.</dd></div>
+        <div><dt>Verify cross-store agreement</dt><dd>Compare restored PostgreSQL records against object-store bytes and external revision acknowledgements so missing, stale, orphaned or mutually outdated snapshots fail visibly. <a class="link" href="/demo/index.html#/recovery">Open Recovery matrix</a>.</dd></div>
         <div><dt>Use the same gate in CI</dt><dd>The browser and Go CLI independently evaluate the same inputs. A complete expected policy suite passes; incomplete or mismatching evidence does not get a green gate. <a class="link" href="/docs/guides/k3d-isolated-restore/">Suite workflow</a>.</dd></div>
       </dl>
     </div>
@@ -150,7 +151,7 @@ const steps = [
         <div>
           <h3>Works today</h3>
           <ul class="ticks">
-            <li>Bounded PostgreSQL backup rehearsals and isolated lab suites</li>
+            <li>Bounded PostgreSQL backup rehearsals, cross-service PostgreSQL/MinIO checks and isolated lab suites</li>
             <li>Semantic profiles, original evidence, saved comparisons and independent CI gates</li>
             <li>Explicit signature trust, portable evidence and recovery metrics</li>
           </ul>

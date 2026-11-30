@@ -56,7 +56,7 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os=${target%/*}; arch=${target#*/}; ext=""
             if [ "$os" = windows ]; then ext=.exe; fi
-            for cmd in nostekon-api nostekon-report nostekon-attest; do
+            for cmd in nostekon-api nostekon-report nostekon-attest nostekon-crossservice; do
               GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "release/${cmd}_${os}_${arch}${ext}" "./cmd/$cmd"
             done
           done
@@ -94,7 +94,7 @@ jobs:
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           title="Nostekon $TAG - installable evidence app"
-          body='Nostekon pre-alpha portable app: extract the matching nostekon-app archive, run start-nostekon.sh (Unix) or Start-Nostekon.cmd (Windows), and open http://127.0.0.1:8080. Studio is discovered beside the binary; --addr changes the port and --version identifies the build. Windows packages are ZIPs. The app includes V0-V4 evaluation, RTO/RPO policy-suite review, exact original evidence, attached sidecars, explicit local public-key trust and signed archive transfer, plus report/Ed25519 CLIs. Lab execution is disabled by default; only an explicit Linux host opt-in can run the fixed isolated policy suite with persistent job history. Browser run storage is local to its origin, not shared server storage. General recovery orchestration and authenticated multi-user deployment remain planned. Verify SHA256SUMS before running. This release does not publish to PyPI.'
+          body='Nostekon pre-alpha portable app: extract the matching nostekon-app archive, run start-nostekon.sh (Unix) or Start-Nostekon.cmd (Windows), and open http://127.0.0.1:8080. Studio is discovered beside the binary; --addr changes the port and --version identifies the build. Windows packages are ZIPs. The app includes V0-V4 evaluation, RTO/RPO policy-suite review, cross-service PostgreSQL/object-store consistency and freshness review, exact original evidence, attached sidecars, explicit local public-key trust and signed archive transfer, plus report, Ed25519 and cross-service CLIs. Lab execution is disabled by default; only an explicit Linux host opt-in can run the fixed isolated policy suite with persistent job history. Browser run storage is local to its origin, not shared server storage. General recovery orchestration and authenticated multi-user deployment remain planned. Verify SHA256SUMS before running. This release does not publish to PyPI.'
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$body" --prerelease
             gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber

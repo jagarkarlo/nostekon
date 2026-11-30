@@ -38,6 +38,7 @@ const layers = [
     <dl class="facts">
       <div><dt>Author a semantic profile</dt><dd>Start from Orders or Inventory, then define not-null, uniqueness and foreign-key checks. Structure validation is not data validation. <a class="link" href="/demo/index.html#/profiles">Author a validation profile</a>.</dd></div>
       <div><dt>Bind the rehearsal inputs</dt><dd>A restore plan binds the archive, image and snapshot expectations. Review original plan and run evidence together. Checksums bind bytes, not operator identity. <a class="link" href="/docs/guides/postgresql-backup-rehearsal/">Backup rehearsal guide</a>.</dd></div>
+      <div><dt>Check cross-store agreement and freshness</dt><dd>Compare restored PostgreSQL rows against object-store digests and an external acknowledgement record so missing, stale, orphaned or mutually outdated snapshots do not pass on service health alone. <a class="link" href="/docs/guides/cross-service-recovery/">Cross-service recovery guide</a>.</dd></div>
     </dl>
   </div></section>
 

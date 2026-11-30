@@ -87,14 +87,16 @@ flowchart LR
 | API | Go HTTP control plane, validation, schema and report endpoints | Available locally; optional server-configured Ed25519 verification |
 | Report CLI | Evaluates DrillRun files and returns gate-friendly exit codes | Available as `go run ./cmd/nostekon-report` |
 | Attestation CLI | Signs exact DrillRun bytes and verifies detached signatures against trusted keys | Available as `go run ./cmd/nostekon-attest` |
+| Cross-service CLI | Reviews PostgreSQL document records against restored object-store bytes and external freshness acknowledgements | Available as `go run ./cmd/nostekon-crossservice` |
 | Metrics | Pushes per-drill gauges to a Prometheus Pushgateway, with a bundled Grafana dashboard | Available via `nostekon-report --pushgateway-url` |
 | Lab | Disposable k3d source and restore clusters | Available; bounded PostgreSQL workload and V4 ledger checks |
+| Cross-service lab | Disposable local Docker PostgreSQL/MinIO restore runner and fixture generator | Available as `python -m nostekon.cross_service` |
 | Lab jobs | Starts the fixed PostgreSQL policy suite, exposes checkpoints/output and supports cancellation | Available as a Linux host opt-in; one active job |
 | Orchestrator | Executes general application recovery scenarios | Planned |
 | Analyzer | Predicts restore failures before a drill from manifests and configuration | Planned |
 | Studio | Drill specification workbench and evidence report UI with JSON/Markdown export | Available locally |
 | Copilot | LLM that diagnoses failed drills and proposes fixes that must pass a re-run | Planned |
-| Gate | CI recovery checks | Manual lab regression gate available; general freshness and deployment policy planned |
+| Gate | CI recovery checks | Manual lab, backup-plan and cross-service gates available; general deployment policy planned |
 
 ## Run the app
 
@@ -199,8 +201,9 @@ Automatic resume and retention pruning are not implemented.
 
 Verified locally on 2026-10-07: the actual image served Studio and its HTTP API;
 desktop and mobile browser tests reviewed all three policy cases, saved them,
-reloaded Runs and opened the strict-loss report. The historical `v0.1.0` tag
-predates the rename and is not an installable Nostekon app release.
+reloaded Runs and opened the strict-loss report. Pre-releases starting at
+`v0.2.0` ship portable Nostekon bundles; the historical `v0.1.0` tag predates
+the rename and is not an installable Nostekon app release.
 
 ## Quick start (development)
 
@@ -542,6 +545,28 @@ Timing is rehearsal duration, not incident RTO; RPO remains unmeasured without a
 ledger. Direct production access, application readiness and in-place restoration
 are not provided. See the
 [backup rehearsal runbook and production gates](site/src/content/docs/guides/postgresql-backup-rehearsal.md).
+
+## Check cross-service consistency and freshness
+
+Applications that store metadata in PostgreSQL and payloads in an object store
+can pass database and storage health checks while restoring mismatched or
+mutually outdated snapshots. Nostekon includes a bounded PostgreSQL/MinIO
+experiment with synthetic fixtures, an opt-in disposable Docker restore runner,
+an independent Go reviewer (`nostekon-crossservice`), and Studio's **Recovery**
+view (`/#/recovery`):
+
+```bash
+python -m nostekon.cross_service --fixtures --output .lab/cross-service-fixtures
+go run ./cmd/nostekon-crossservice .lab/cross-service-fixtures/consistent.json
+```
+
+The reviewer separates restore, health and row-count baselines from
+`missing-object`, `content-mismatch` and `orphan-object` findings, and checks an
+optional external acknowledgement contract to detect mutually consistent but
+outdated restores (`outdated-record`, `unexpected-revision`, `lost-record`).
+Evidence without an acknowledgement record reports `freshnessChecked: false`
+rather than claiming freshness. See the
+[cross-service recovery guide](site/src/content/docs/guides/cross-service-recovery.md).
 
 ## Related projects
 

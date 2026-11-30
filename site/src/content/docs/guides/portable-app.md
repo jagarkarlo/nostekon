@@ -12,7 +12,9 @@ against that actual package, including semantic profile authoring, exact exports
 saved restore plans and original-only backups. All six archives passed checksum
 and launcher/tool inventory checks. Six OS/architecture packages can be built.
 Windows and macOS are cross-build targets, not locally verified executions.
-There is no renamed Nostekon release yet; historical `v0.1.0` predates it.
+Pre-releases starting at `v0.2.0` ship portable Nostekon bundles (`nostekon-api`,
+`nostekon-report`, `nostekon-attest`, `nostekon-crossservice` and Studio);
+historical `v0.1.0` predates the rename.
 
 The local download preview can offer unsigned builds with an explicit version,
 source revision and SHA-256. These are not an official release. Check the version
@@ -120,6 +122,22 @@ starting the app:
 Use `nostekon-report.exe` on Windows. Exit `0` means the profile structure was
 admitted; `2` means invalid input or an input/output error. This does not check
 database contents, approve business rules, authorize a restore or prove recovery.
+
+## Review cross-service evidence offline
+
+Portable archives include Studio's **Recovery** view (`/#/recovery`) and the
+`nostekon-crossservice` CLI (`nostekon-crossservice.exe` on Windows) for
+offline evaluation of PostgreSQL/object-store evidence and optional freshness
+acknowledgements:
+
+```bash
+./nostekon-crossservice /protected/consistent.json
+```
+
+Exit `0` means restore, health, row-count, cross-service and any supplied
+freshness checks passed; `1` means admissible evidence failed at least one
+check; `2` means invalid input or an input/output error. See the
+[cross-service recovery guide](cross-service-recovery.md).
 
 ## Configure and identify
 

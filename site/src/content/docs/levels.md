@@ -11,6 +11,6 @@ Each level asks a different question. Passing a lower level does not imply passi
 | V1 | Did the restore report success? | Restore job status |
 | V2 | Is the workload healthy? | Ready pods, HTTP and TCP checks |
 | V3 | Is the data structurally intact? | Tables, row counts, checksums |
-| V4 | Is the data correct? | Business invariants and acknowledged-write ledger |
+| V4 | Is the data correct? | Business invariants, acknowledged-write ledger, cross-store consistency |
 
-The intended report records the deepest level passed and the first level that failed. Today the validator checks that a requested level has the fields and evidence requirements expected by the drill specification. Automated restore execution and end-to-end reports are planned, not shipped.
+Each DrillRun report records the deepest level passed in order and the first level that failed. Today Nostekon evaluates recorded V0–V4 evidence, runs the disposable PostgreSQL k3d lab with an acknowledged-write ledger, rehearses custom PostgreSQL backups against V4 validation profiles, and checks bounded PostgreSQL/MinIO cross-store consistency and freshness. General production recovery orchestration remains planned.

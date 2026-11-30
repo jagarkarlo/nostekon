@@ -1046,14 +1046,15 @@ for (const width of [390, 1440]) {
     expect(await readFile((await (await originalDownload).path())!)).toEqual(original);
   });
 
-  test(`download page distinguishes real local artifacts from unpublished releases at ${width}px`, async ({ page }, testInfo) => {
+  test(`download page distinguishes local previews and v0.2.0 pre-releases from historical v0.1.0 at ${width}px`, async ({ page }, testInfo) => {
     test.skip(!!process.env.NOSTEKON_APP_URL, "product route belongs to the static site");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/download/");
     await expect(page.getByRole("heading", { name: "Download Nostekon" })).toBeVisible();
     await expect(page.locator(".flow-track")).toContainText("./start-nostekon.sh");
     await expect(page.locator(".flow-track")).toContainText("Start-Nostekon.cmd");
-    await expect(page.getByRole("main")).toContainText("A renamed tag release has not been published");
+    await expect(page.getByRole("main")).toContainText("Use GitHub pre-releases starting at v0.2.0");
+    await expect(page.getByRole("main")).toContainText("historical v0.1.0 tag predates the rename");
     await expect(page.getByRole("link", { name: "Installation guide", exact: true })).toHaveAttribute("href", "/docs/guides/portable-app/");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (await page.locator(".all-builds").count()) await page.getByText("All platform builds", { exact: true }).click();
